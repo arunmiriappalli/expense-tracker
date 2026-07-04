@@ -66,7 +66,7 @@ const SENDER_RULES: SenderRule[] = [
       'statements@axisbank.com',
       'statements@axis.bank.in',
     ],
-    passwords: ['PDF_PASSWORD_AXIS_BANK'],
+    passwords: ['PDF_PASSWORD_AXIS_BANK', 'PDF_PASSWORD_AXIS_BANK_OLD'],
   },
   {
     key: 'union_bank',

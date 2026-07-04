@@ -45,9 +45,9 @@ function detectSource(text: string, fromEmail?: string): StatementSource | null 
   ) return 'icici_bank'
 
   if (
-    (text.includes('Axis Bank') || text.includes('AXIS BANK')) &&
+    (text.includes('Axis Bank') || text.includes('AXIS BANK') || text.includes('Axis Account')) &&
     (text.includes('SB-PRIORITY') || text.includes('SAVINGS ACCOUNT') || text.includes('Money Quotient')) &&
-    text.includes('Opening Balance')
+    (text.includes('Opening Balance') || text.includes('OPENING BALANCE'))
   ) return 'axis_bank'
 
   if (
