@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { supabase } from '@/lib/supabase/client'
+import { sql } from '@/lib/db/client'
 import { getAccessToken, searchMessages, getMessage, downloadAttachment } from '@/lib/gmail'
 import { extractTextFromPdf } from '@/lib/pdf'
 import { parseStatement } from '@/lib/parsers'
@@ -182,17 +182,13 @@ async function syncAccount(
 ) {
   const accessToken = await getAccessToken(refreshToken)
 
-  // First sync: fetch from Jan 2024. Subsequent syncs: from last sync date minus 7 days.
-  // The 7-day overlap catches late-arriving emails; message-ID dedup below ensures
-  // nothing in that window is processed twice.
-  const { data: lastSyncRow } = await supabase
-    .from('settings')
-    .select('value')
-    .eq('key', `gmail_last_sync_at_${account}`)
-    .single()
+  const lastSyncRows = await sql<{ value: string }[]>`
+    SELECT value FROM settings WHERE key = ${'gmail_last_sync_at_' + account}
+  `.catch(() => [] as { value: string }[])
 
-  const afterDate = lastSyncRow?.value
-    ? new Date(new Date(lastSyncRow.value).setDate(new Date(lastSyncRow.value).getDate() - 7))
+  const lastSyncValue = lastSyncRows[0]?.value ?? null
+  const afterDate = lastSyncValue
+    ? new Date(new Date(lastSyncValue).setDate(new Date(lastSyncValue).getDate() - 7))
     : new Date('2024-01-01')
 
   const afterStr = [
@@ -207,33 +203,29 @@ async function syncAccount(
   logFound(account, messageRefs.length, afterStr)
   results.scanned += messageRefs.length
 
-  // Filter out already-processed message IDs so we never re-download them.
-  // A message is only recorded after successful extraction; password failures
-  // are NOT recorded so fixing the password in .env.local and re-syncing retries them.
   const allIds = messageRefs.map(r => r.id)
   let newRefs = messageRefs
   if (allIds.length > 0) {
-    const { data: seen } = await supabase
-      .from('gmail_synced_messages')
-      .select('message_id')
-      .in('message_id', allIds)
-    const seenSet = new Set((seen ?? []).map(r => r.message_id as string))
+    const seen = await sql<{ message_id: string }[]>`
+      SELECT message_id FROM gmail_synced_messages WHERE message_id = ANY(${allIds})
+    `.catch(() => [] as { message_id: string }[])
+    const seenSet = new Set(seen.map(r => r.message_id))
     newRefs = messageRefs.filter(r => !seenSet.has(r.id))
   }
 
   logSeen(account, newRefs.length, messageRefs.length - newRefs.length)
-  const seenIds: string[] = [] // message IDs to mark as done after this sync
+  const seenIds: string[] = []
 
   for (const ref of newRefs) {
     let msg
     try {
       msg = await getMessage(accessToken, ref.id)
     } catch {
-      continue // transient error — don't mark as seen, will retry next sync
+      continue
     }
- 
+
     if (!msg || msg.pdfParts.length === 0) {
-      seenIds.push(ref.id) // not a statement email, no point revisiting
+      seenIds.push(ref.id)
       results.skipped++
       continue
     }
@@ -300,12 +292,10 @@ async function syncAccount(
       results.parsed++
       logParsed(account, parsed.source, parsed.transactions.length, rule)
       if (parsed.transactions.length === 0) {
-        // A recognised statement with 0 transactions almost always means a parser/format
-        // mismatch. Don't mark as seen so a fixed parser can pick it up on the next sync.
         const preview = text.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 80).join('\n')
         console.warn(`[gmail:${account}] 0 transactions from ${parsed.source} subject="${msg.subject}" — first 80 lines:\n${preview}`)
         results.errors.push(parseFailureError(parsed.source, account))
-        shouldRetry = true // don't mark as seen — retry next sync after parser fix
+        shouldRetry = true
         continue
       }
       const { transactions } = parsed
@@ -320,34 +310,30 @@ async function syncAccount(
       }
     }
 
-    // Mark as seen unless: password error (user can fix and re-sync), or 0 transactions
-    // from a recognised source (parser may have been broken — will retry next sync).
     if (!shouldRetry) seenIds.push(ref.id)
   }
 
-  // Persist seen message IDs in a single batch
   if (seenIds.length > 0) {
-    await supabase
-      .from('gmail_synced_messages')
-      .upsert(
-        seenIds.map(id => ({ message_id: id, account })),
-        { ignoreDuplicates: true },
-      )
+    await sql`
+      INSERT INTO gmail_synced_messages ${sql(seenIds.map(id => ({ message_id: id, account })), 'message_id', 'account')}
+      ON CONFLICT (message_id) DO NOTHING
+    `.catch(err => console.error('[gmail] failed to record seen message IDs:', err))
   }
 
-  await supabase
-    .from('settings')
-    .upsert({ key: `gmail_last_sync_at_${account}`, value: new Date().toISOString() })
+  await sql`
+    INSERT INTO settings (key, value) VALUES (${'gmail_last_sync_at_' + account}, ${new Date().toISOString()})
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+  `.catch(err => console.error('[gmail] failed to update last sync timestamp:', err))
 }
 
 export async function POST() {
-  const { data: tokenRows } = await supabase
-    .from('settings')
-    .select('key, value')
-    .in('key', ['gmail_refresh_token_self', 'gmail_refresh_token_spouse'])
+  const tokenRows = await sql<{ key: string; value: string }[]>`
+    SELECT key, value FROM settings
+    WHERE key = ANY(${['gmail_refresh_token_self', 'gmail_refresh_token_spouse']})
+  `.catch(() => [] as { key: string; value: string }[])
 
   const getToken = (account: string) =>
-    tokenRows?.find(r => r.key === `gmail_refresh_token_${account}`)?.value ?? null
+    tokenRows.find(r => r.key === `gmail_refresh_token_${account}`)?.value ?? null
 
   const selfToken = getToken('self')
   const spouseToken = getToken('spouse')

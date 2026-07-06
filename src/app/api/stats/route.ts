@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabase } from '@/lib/supabase/client'
+import { sql } from '@/lib/db/client'
 
 const CACHE = 'private, max-age=60, stale-while-revalidate=300'
 
@@ -7,8 +7,12 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const year = parseInt(searchParams.get('year') ?? String(new Date().getFullYear()))
 
-  const { data, error } = await supabase.rpc('get_annual_stats', { p_year: year })
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  let data: { statement_month: number; category: string; card_holder: string; total: number }[]
+  try {
+    data = await sql`SELECT * FROM get_annual_stats(${year})`
+  } catch (err: unknown) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 })
+  }
 
   const excludedFromSpend = new Set(['Transfer', 'Rewards', 'Investments'])
 
@@ -30,7 +34,7 @@ export async function GET(req: NextRequest) {
   const byHolder: Record<'self' | 'spouse', number> = { self: 0, spouse: 0 }
   const spendByHolder: Record<'self' | 'spouse', number> = { self: 0, spouse: 0 }
 
-  for (const row of (data ?? [])) {
+  for (const row of data) {
     const key = `${year}-${String(row.statement_month).padStart(2, '0')}`
     const holder = (row.card_holder === 'spouse' ? 'spouse' : 'self') as 'self' | 'spouse'
     const total = Number(row.total)

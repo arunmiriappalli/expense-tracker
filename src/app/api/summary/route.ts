@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { supabase } from '@/lib/supabase/client'
+import { sql } from '@/lib/db/client'
 
 export interface MonthlySummaryRow {
   year: number
@@ -11,15 +11,14 @@ export interface MonthlySummaryRow {
 }
 
 export async function GET() {
-  const { data, error } = await supabase.rpc('get_monthly_summary')
+  let data: { year: number; month: number; spend_self: number; spend_spouse: number; invest_self: number; invest_spouse: number }[]
+  try {
+    data = await sql`SELECT * FROM get_monthly_summary()`
+  } catch (err: unknown) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 })
+  }
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-
-  const rows: MonthlySummaryRow[] = (data ?? []).map((r: {
-    year: number; month: number;
-    spend_self: number; spend_spouse: number;
-    invest_self: number; invest_spouse: number;
-  }) => ({
+  const rows: MonthlySummaryRow[] = data.map(r => ({
     year: r.year,
     month: r.month,
     spendSelf: Number(r.spend_self),

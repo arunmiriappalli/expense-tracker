@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabase } from '@/lib/supabase/client'
+import { sql } from '@/lib/db/client'
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -8,24 +8,29 @@ export async function GET(req: NextRequest) {
   const category = searchParams.get('category')
   const type = searchParams.get('type')
 
-  let query = supabase
-    .from('transactions')
-    .select('*')
-    .order('date', { ascending: false })
-
-  if (year) query = query.eq('statement_year', parseInt(year))
-  if (month) query = query.eq('statement_month', parseInt(month))
-  if (category) query = query.eq('category', category)
-  if (type) query = query.eq('type', type)
-
-  const { data, error } = await query.limit(500)
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json(data, { headers: { 'Cache-Control': 'private, max-age=60, stale-while-revalidate=300' } })
+  try {
+    const rows = await sql`
+      SELECT * FROM transactions
+      WHERE 1=1
+      ${year ? sql`AND statement_year = ${parseInt(year)}` : sql``}
+      ${month ? sql`AND statement_month = ${parseInt(month)}` : sql``}
+      ${category ? sql`AND category = ${category}` : sql``}
+      ${type ? sql`AND type = ${type}` : sql``}
+      ORDER BY date DESC
+      LIMIT 500
+    `
+    return NextResponse.json(rows, { headers: { 'Cache-Control': 'private, max-age=60, stale-while-revalidate=300' } })
+  } catch (err: unknown) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 })
+  }
 }
 
 export async function DELETE(req: NextRequest) {
   const { id } = await req.json()
-  const { error } = await supabase.from('transactions').delete().eq('id', id)
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ ok: true })
+  try {
+    await sql`DELETE FROM transactions WHERE id = ${id}`
+    return NextResponse.json({ ok: true })
+  } catch (err: unknown) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 })
+  }
 }

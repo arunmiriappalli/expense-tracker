@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabase } from '@/lib/supabase/client'
+import { sql } from '@/lib/db/client'
 
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
@@ -26,14 +26,17 @@ export async function GET(req: NextRequest) {
 
   const { refresh_token } = await res.json()
   if (!refresh_token) {
-    // Google only returns a refresh_token on first authorization; shouldn't happen with prompt=consent
     return NextResponse.redirect(new URL('/upload?gmail=error&reason=no_refresh_token', req.url))
   }
 
   const account = searchParams.get('state') === 'spouse' ? 'spouse' : 'self'
-  const { error: dbError } = await supabase
-    .from('settings')
-    .upsert({ key: `gmail_refresh_token_${account}`, value: refresh_token })
-  if (dbError) return NextResponse.redirect(new URL(`/upload?gmail=error&reason=${encodeURIComponent(dbError.message)}`, req.url))
+  try {
+    await sql`
+      INSERT INTO settings (key, value) VALUES (${'gmail_refresh_token_' + account}, ${refresh_token})
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+    `
+  } catch (err: unknown) {
+    return NextResponse.redirect(new URL(`/upload?gmail=error&reason=${encodeURIComponent((err as Error).message)}`, req.url))
+  }
   return NextResponse.redirect(new URL(`/upload?gmail=connected&account=${account}`, req.url))
 }

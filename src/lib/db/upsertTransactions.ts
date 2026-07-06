@@ -1,5 +1,5 @@
 import { ParsedTransaction } from '@/types'
-import { supabase } from '@/lib/supabase/client'
+import { sql } from '@/lib/db/client'
 
 export async function upsertTransactions(
   transactions: ParsedTransaction[],
@@ -30,11 +30,16 @@ export async function upsertTransactions(
       seen.add(key); return true
     })
 
-  const { data, error } = await supabase
-    .from('transactions')
-    .upsert(rows, { onConflict: 'date,amount,description,source', ignoreDuplicates: false })
-    .select('id')
+  if (rows.length === 0) return { inserted: 0 }
 
-  if (error) return { inserted: 0, error: error.message }
-  return { inserted: data?.length ?? 0 }
+  try {
+    const result = await sql`
+      INSERT INTO transactions ${sql(rows, 'date', 'description', 'amount', 'type', 'category', 'source', 'source_file_name', 'card_holder', 'statement_month', 'statement_year')}
+      ON CONFLICT (date, amount, description, source) DO NOTHING
+      RETURNING id
+    `
+    return { inserted: result.length }
+  } catch (err: unknown) {
+    return { inserted: 0, error: (err as Error).message }
+  }
 }
