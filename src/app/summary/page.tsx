@@ -13,7 +13,7 @@ export default function SummaryPage() {
   useEffect(() => {
     fetch('/api/summary')
       .then(r => r.json())
-      .then(data => { setRows(data); setLoading(false) })
+      .then(data => { setRows(Array.isArray(data) ? data : []); setLoading(false) })
   }, [])
 
   const totals = rows.reduce(
