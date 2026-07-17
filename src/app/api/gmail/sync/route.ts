@@ -48,7 +48,7 @@ const SENDER_RULES: SenderRule[] = [
       'estatement@yesbank.in',
       'estatement@yes.bank.in',
     ],
-    passwords: ['PDF_PASSWORD_YES_CC', 'PDF_PASSWORD_YES_BANK'],
+    passwords: ['PDF_PASSWORD_YES_CC', 'PDF_PASSWORD_YES_CC_OLD', 'PDF_PASSWORD_YES_BANK'],
   },
   {
     key: 'axis_cc',
