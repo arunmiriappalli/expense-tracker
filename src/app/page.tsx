@@ -5,7 +5,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { CategoryChart } from '@/components/CategoryChart'
 import { TrendChart } from '@/components/TrendChart'
 import { TransactionList } from '@/components/TransactionList'
+import { MultiSelect } from '@/components/MultiSelect'
+import { aliasKey } from '@/lib/recurringKey'
+import { ESSENTIAL_CATEGORIES } from '@/lib/categories'
 import { fmt, MONTHS } from '@/lib/utils'
+
+const DEFAULT_EXCLUDED_CATEGORIES = ['Transfer', 'Investments']
 
 interface StatsData {
   byMonth: Record<string, {
@@ -40,6 +45,7 @@ interface Transaction {
   card_holder: 'self' | 'spouse'
   statement_month: number
   statement_year: number
+  transaction_alias?: string | null
 }
 
 export default function Dashboard() {
@@ -47,45 +53,85 @@ export default function Dashboard() {
   const [year, setYear] = useState(now.getFullYear())
   const [month, setMonth] = useState(now.getMonth() + 1)
   const [holderFilter, setHolderFilter] = useState<'all' | 'self' | 'spouse'>('all')
-  const [categoryFilter, setCategoryFilter] = useState('all')
+  const [excludedCategories, setExcludedCategories] = useState<Set<string>>(new Set(DEFAULT_EXCLUDED_CATEGORIES))
   const [stats, setStats] = useState<StatsData | null>(null)
-  const [transactions, setTransactions] = useState<Transaction[]>([])
+  // Bumped to refetch stats after a category edit.
+  const [statsVersion, setStatsVersion] = useState(0)
+  // Rows tagged with the month they belong to; loading = not loaded for this month yet.
+  const [loadedTx, setLoadedTx] = useState<{ key: string; rows: Transaction[] } | null>(null)
   const [availableYears, setAvailableYears] = useState<number[]>([now.getFullYear()])
-  const [loading, setLoading] = useState(true)
+  const [aliases, setAliases] = useState<Record<string, string>>({})
 
   const handleBarClick = useCallback((monthKey: string) => {
     const [y, m] = monthKey.split('-')
     setYear(parseInt(y))
     setMonth(parseInt(m))
+  }, [setYear, setMonth])
+
+  const txKey = `${year}-${month}`
+  const loading = loadedTx?.key !== txKey
+  const transactions = useMemo(() => (loading ? [] : loadedTx.rows), [loading, loadedTx])
+
+  const updateTransaction = useCallback((id: string, patch: Partial<Transaction>) => {
+    setLoadedTx(prev => prev && { ...prev, rows: prev.rows.map(tx => tx.id === id ? { ...tx, ...patch } : tx) })
+  }, [setLoadedTx])
+
+  const handleCategoryChange = useCallback((id: string, category: string) => {
+    updateTransaction(id, { category })
+    setStatsVersion(v => v + 1)
+  }, [updateTransaction, setStatsVersion])
+
+  const handleAliasChange = useCallback((recKey: string, cardHolder: string, alias: string | null) => {
+    setAliases(prev => {
+      const next = { ...prev }
+      const k = aliasKey(recKey, cardHolder)
+      if (alias) next[k] = alias
+      else delete next[k]
+      return next
+    })
   }, [])
 
-  const loadStats = useCallback(async (y: number) => {
-    const res = await fetch(`/api/stats?year=${y}`)
-    if (res.ok) setStats(await res.json())
-  }, [])
-
-  const loadTransactions = useCallback(async (y: number, m: number) => {
-    setLoading(true)
-    const res = await fetch(`/api/transactions?year=${y}&month=${m}&type=debit`)
-    if (res.ok) setTransactions(await res.json())
-    setLoading(false)
-  }, [])
+  const handleTransactionAliasChange = useCallback((id: string, alias: string | null) => {
+    updateTransaction(id, { transaction_alias: alias })
+  }, [updateTransaction])
 
   useEffect(() => {
     fetch('/api/years').then(r => r.json()).then((years: number[]) => {
       if (years.length) setAvailableYears(years)
     }).catch(() => {})
   }, [])
+  useEffect(() => {
+    fetch('/api/aliases').then(r => r.json()).then((rows: { recurringKey: string; cardHolder: string; alias: string }[]) => {
+      if (Array.isArray(rows)) {
+        setAliases(Object.fromEntries(rows.map(r => [aliasKey(r.recurringKey, r.cardHolder), r.alias])))
+      }
+    }).catch(() => {})
+  }, [])
   useEffect(() => { document.title = `${MONTHS[month - 1]} ${year} · Spends` }, [month, year])
-  useEffect(() => { loadStats(year) }, [year, loadStats])
-  useEffect(() => { loadTransactions(year, month) }, [year, month, loadTransactions])
+  useEffect(() => {
+    let cancelled = false
+    fetch(`/api/stats?year=${year}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((data: StatsData | null) => { if (!cancelled && data) setStats(data) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [year, statsVersion])
+  useEffect(() => {
+    let cancelled = false
+    const key = `${year}-${month}`
+    fetch(`/api/transactions?year=${year}&month=${month}&type=debit`)
+      .then(r => (r.ok ? r.json() : []))
+      .then((rows: Transaction[]) => { if (!cancelled) setLoadedTx({ key, rows: Array.isArray(rows) ? rows : [] }) })
+      .catch(() => { if (!cancelled) setLoadedTx({ key, rows: [] }) })
+    return () => { cancelled = true }
+  }, [year, month])
 
   const currentMonthKey = `${year}-${String(month).padStart(2, '0')}`
   const currentMonthSpendData = stats?.spendByMonth[currentMonthKey]
   const currentMonthActivityData = stats?.byMonth[currentMonthKey]
   const monthSpendTotal = currentMonthSpendData?.total ?? 0
-  const monthCategories = currentMonthActivityData?.byCategory ?? {}
-  const monthCategoryHolder = currentMonthActivityData?.byCategoryHolder ?? {}
+  const monthCategories = useMemo(() => currentMonthActivityData?.byCategory ?? {}, [currentMonthActivityData])
+  const monthCategoryHolder = useMemo(() => currentMonthActivityData?.byCategoryHolder ?? {}, [currentMonthActivityData])
   const monthByHolder = currentMonthSpendData?.byHolder ?? { self: 0, spouse: 0 }
 
   const trendData = useMemo(() =>
@@ -108,14 +154,14 @@ export default function Dashboard() {
   const filteredTransactions = useMemo(() =>
     transactions
       .filter(tx => holderFilter === 'all' || tx.card_holder === holderFilter)
-      .filter(tx => categoryFilter === 'all' || tx.category === categoryFilter)
+      .filter(tx => !excludedCategories.has(tx.category))
       .slice()
       .sort((a, b) => {
         const diff = b.amount - a.amount
         if (diff !== 0) return diff
         return b.date.localeCompare(a.date)
       }),
-    [transactions, holderFilter, categoryFilter]
+    [transactions, holderFilter, excludedCategories]
   )
 
   const { avgMonthly, avgDivisor } = useMemo(() => {
@@ -126,10 +172,41 @@ export default function Dashboard() {
 
   const monthBaseTotal = useMemo(() =>
     Object.entries(monthCategories)
-      .filter(([cat]) => cat !== 'Investments')
+      .filter(([cat]) => cat !== 'Investments' && cat !== 'Transfer')
       .reduce((sum, [, amt]) => sum + amt, 0),
     [monthCategories]
   )
+
+  const { essentialTotal, nonEssentialTotal, essentialByHolder, nonEssentialByHolder } = useMemo(() => {
+    let essential = 0
+    let nonEssential = 0
+    const essentialByHolder = { self: 0, spouse: 0 }
+    const nonEssentialByHolder = { self: 0, spouse: 0 }
+    for (const [cat, amt] of Object.entries(monthCategories)) {
+      if (cat === 'Investments' || cat === 'Transfer' || cat === 'Rewards') continue
+      const holders = monthCategoryHolder[cat]
+      if (ESSENTIAL_CATEGORIES.has(cat)) {
+        essential += amt
+        essentialByHolder.self += holders?.self ?? 0
+        essentialByHolder.spouse += holders?.spouse ?? 0
+      } else {
+        nonEssential += amt
+        nonEssentialByHolder.self += holders?.self ?? 0
+        nonEssentialByHolder.spouse += holders?.spouse ?? 0
+      }
+    }
+    return { essentialTotal: essential, nonEssentialTotal: nonEssential, essentialByHolder, nonEssentialByHolder }
+  }, [monthCategories, monthCategoryHolder])
+
+  const { monthCategoriesSelf, monthCategoriesSpouse } = useMemo(() => {
+    const self: Record<string, number> = {}
+    const spouse: Record<string, number> = {}
+    for (const [cat, holders] of Object.entries(monthCategoryHolder)) {
+      if (holders.self > 0) self[cat] = holders.self
+      if (holders.spouse > 0) spouse[cat] = holders.spouse
+    }
+    return { monthCategoriesSelf: self, monthCategoriesSpouse: spouse }
+  }, [monthCategoryHolder])
 
   return (
     <div className="space-y-4">
@@ -208,6 +285,45 @@ export default function Dashboard() {
         </Card>
       )}
 
+      {/* Essential vs non-essential */}
+      {(essentialTotal > 0 || nonEssentialTotal > 0) && (
+        <Card>
+          <CardHeader className="pb-2 pt-4">
+            <CardTitle className="text-sm text-gray-500 font-medium">
+              Essential vs non-essential — {MONTHS[month - 1]}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pb-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-2xl border border-emerald-100 bg-emerald-50/80 p-4">
+                <p className="text-xs uppercase tracking-wide text-emerald-600">Essential</p>
+                <p className="mt-1 text-2xl font-semibold text-emerald-900">{fmt(essentialTotal)}</p>
+                <p className="mt-1 text-xs text-emerald-600">
+                  {essentialTotal + nonEssentialTotal > 0 ? Math.round((essentialTotal / (essentialTotal + nonEssentialTotal)) * 100) : 0}% of spend
+                </p>
+                <p className="mt-1 text-xs text-emerald-500">
+                  Mine {fmt(essentialByHolder.self)}
+                  <span className="mx-1">·</span>
+                  Wife {fmt(essentialByHolder.spouse)}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-amber-100 bg-amber-50/80 p-4">
+                <p className="text-xs uppercase tracking-wide text-amber-600">Non-essential</p>
+                <p className="mt-1 text-2xl font-semibold text-amber-900">{fmt(nonEssentialTotal)}</p>
+                <p className="mt-1 text-xs text-amber-600">
+                  {essentialTotal + nonEssentialTotal > 0 ? Math.round((nonEssentialTotal / (essentialTotal + nonEssentialTotal)) * 100) : 0}% of spend
+                </p>
+                <p className="mt-1 text-xs text-amber-500">
+                  Mine {fmt(nonEssentialByHolder.self)}
+                  <span className="mx-1">·</span>
+                  Wife {fmt(nonEssentialByHolder.spouse)}
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Monthly trend */}
       {trendData.length > 1 && (
         <Card>
@@ -232,6 +348,34 @@ export default function Dashboard() {
         </Card>
       )}
 
+      {/* Category breakdown by person */}
+      {(Object.keys(monthCategoriesSelf).length > 0 || Object.keys(monthCategoriesSpouse).length > 0) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Card>
+            <CardHeader className="pb-2 pt-4">
+              <CardTitle className="text-sm text-gray-500 font-medium">Mine — by category</CardTitle>
+            </CardHeader>
+            <CardContent className="pb-4">
+              {Object.keys(monthCategoriesSelf).length > 0
+                ? <CategoryChart data={monthCategoriesSelf} />
+                : <p className="text-center text-gray-400 py-8 text-sm">No spend</p>
+              }
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-2 pt-4">
+              <CardTitle className="text-sm text-gray-500 font-medium">Wife — by category</CardTitle>
+            </CardHeader>
+            <CardContent className="pb-4">
+              {Object.keys(monthCategoriesSpouse).length > 0
+                ? <CategoryChart data={monthCategoriesSpouse} />
+                : <p className="text-center text-gray-400 py-8 text-sm">No spend</p>
+              }
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       {/* Top categories list */}
       {Object.keys(monthCategories).length > 0 && (
         <div className="space-y-2">
@@ -248,7 +392,7 @@ export default function Dashboard() {
                   <div className="text-right">
                     <div>
                       <span className="text-sm font-semibold text-gray-900">{fmt(amt)}</span>
-                      {cat !== 'Investments' && (
+                      {cat !== 'Investments' && cat !== 'Transfer' && (
                         <span className="text-xs text-gray-400 ml-2">
                           {monthBaseTotal > 0 ? Math.round((amt / monthBaseTotal) * 100) : 0}%
                         </span>
@@ -285,16 +429,12 @@ export default function Dashboard() {
                 <option value="self">Self</option>
                 <option value="spouse">Spouse</option>
               </select>
-              <select
-                className="text-sm border border-gray-200 rounded-lg px-2 py-1.5 bg-white"
-                value={categoryFilter}
-                onChange={e => setCategoryFilter(e.target.value)}
-              >
-                <option value="all">All categories</option>
-                {transactionCategories.map(cat => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
+              <MultiSelect
+                label="Categories"
+                options={transactionCategories}
+                selected={new Set(transactionCategories.filter(c => !excludedCategories.has(c)))}
+                onChange={next => setExcludedCategories(new Set(transactionCategories.filter(c => !next.has(c))))}
+              />
             </div>
             <p className="text-xs text-gray-400">
               Sorted by amount, highest first
@@ -302,7 +442,13 @@ export default function Dashboard() {
           </div>
           {loading
             ? <p className="text-center text-gray-400 py-6 text-sm">Loading…</p>
-            : <TransactionList transactions={filteredTransactions} />
+            : <TransactionList
+                transactions={filteredTransactions}
+                onCategoryChange={handleCategoryChange}
+                aliases={aliases}
+                onAliasChange={handleAliasChange}
+                onTransactionAliasChange={handleTransactionAliasChange}
+              />
           }
         </CardContent>
       </Card>

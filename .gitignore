@@ -42,3 +42,6 @@ samples/
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# household-specific data — never commit (see config/personal.example.json)
+config/*.local.json

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { sql } from '@/lib/db/client'
+import { CATEGORIES } from '@/lib/categories'
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -19,10 +20,35 @@ export async function GET(req: NextRequest) {
       ORDER BY date DESC
       LIMIT 500
     `
-    return NextResponse.json(rows, { headers: { 'Cache-Control': 'private, max-age=60, stale-while-revalidate=300' } })
+    return NextResponse.json(rows, { headers: { 'Cache-Control': 'no-store' } })
   } catch (err: unknown) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 })
   }
+}
+
+export async function PATCH(req: NextRequest) {
+  const { id, category, alias } = await req.json()
+
+  if (category !== undefined) {
+    if (!CATEGORIES.includes(category)) {
+      return NextResponse.json({ error: 'Invalid category' }, { status: 400 })
+    }
+    try {
+      await sql`UPDATE transactions SET category = ${category}, category_source = 'manual' WHERE id = ${id}`
+    } catch (err: unknown) {
+      return NextResponse.json({ error: (err as Error).message }, { status: 500 })
+    }
+  }
+
+  if (alias !== undefined) {
+    try {
+      await sql`UPDATE transactions SET transaction_alias = ${alias || null} WHERE id = ${id}`
+    } catch (err: unknown) {
+      return NextResponse.json({ error: (err as Error).message }, { status: 500 })
+    }
+  }
+
+  return NextResponse.json({ ok: true })
 }
 
 export async function DELETE(req: NextRequest) {

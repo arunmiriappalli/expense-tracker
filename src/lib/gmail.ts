@@ -63,12 +63,35 @@ function findPdfParts(parts: GmailPart[]): GmailPart[] {
   return pdfs
 }
 
+function decodeBase64Url(data: string): string {
+  return Buffer.from(data.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf-8')
+}
+
+function findTextBody(parts: GmailPart[]): string {
+  for (const part of parts) {
+    if (part.mimeType === 'text/html' && part.body.data) return decodeBase64Url(part.body.data)
+  }
+  for (const part of parts) {
+    if (part.parts) {
+      const found = findTextBody(part.parts)
+      if (found) return found
+    }
+  }
+  for (const part of parts) {
+    if (part.mimeType === 'text/plain' && part.body.data) return decodeBase64Url(part.body.data)
+  }
+  return ''
+}
+
 export interface GmailMessage {
   id: string
   from: string
   fromEmail: string
   subject: string
+  /** Date the email was received, YYYY-MM-DD in IST. */
+  date: string
   pdfParts: GmailPart[]
+  htmlBody: string
 }
 
 export async function getMessage(accessToken: string, messageId: string): Promise<GmailMessage | null> {
@@ -89,7 +112,9 @@ export async function getMessage(accessToken: string, messageId: string): Promis
     from: headers['from'] ?? '',
     fromEmail: extractEmailAddress(headers['from'] ?? ''),
     subject: headers['subject'] ?? '',
+    date: new Date(Number(msg.internalDate ?? 0) + 330 * 60_000).toISOString().slice(0, 10),
     pdfParts: findPdfParts(parts),
+    htmlBody: findTextBody(parts),
   }
 }
 

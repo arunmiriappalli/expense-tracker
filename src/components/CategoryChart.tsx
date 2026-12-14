@@ -15,7 +15,7 @@ interface Props {
 
 export const CategoryChart = React.memo(function CategoryChart({ data }: Props) {
   const entries = Object.entries(data)
-    .filter(([name]) => name !== 'Investments')
+    .filter(([name]) => name !== 'Investments' && name !== 'Transfer')
     .sort((a, b) => b[1] - a[1])
     .map(([name, value]) => ({ name, value }))
 
@@ -42,6 +42,7 @@ export const CategoryChart = React.memo(function CategoryChart({ data }: Props) 
           contentStyle={{ fontSize: '12px', borderRadius: '8px' }}
         />
         <Legend
+          itemSorter={(item) => -(item.payload as { value: number }).value}
           formatter={(value, entry) => `${value} (${fmt((entry.payload as { value: number }).value)})`}
           wrapperStyle={{ fontSize: '11px' }}
         />

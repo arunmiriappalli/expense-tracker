@@ -1,0 +1,15 @@
+{
+  "_comment": "Copy to config/personal.local.json (gitignored) and fill in. Household-specific data only: anything here would be public if committed. Each categoryPatterns entry is a list of case-insensitive regex alternatives OR-ed into the rule with that id in src/lib/categorize.ts.",
+  "categoryPatterns": {
+    "transfer": ["spouse-upi-name", "9999999999"],
+    "investments": ["some listed company you hold"],
+    "food": ["your local restaurant"],
+    "groceries": ["your local kirana", "vegetable vendor's name"],
+    "shopping": ["your nearby mall"],
+    "utilities": ["maid's name", "cook's name", "local isp"],
+    "housing": ["landlord's name", "apartment association"],
+    "health": ["your hospital"],
+    "education": ["school's IFSC or name"]
+  },
+  "spouseCardLast4": ["1234"]
+}

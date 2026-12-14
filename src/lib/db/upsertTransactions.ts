@@ -5,25 +5,23 @@ export async function upsertTransactions(
   transactions: ParsedTransaction[],
   sourceFileName: string,
 ): Promise<{ inserted: number; error?: string }> {
-  const dates = transactions.map(t => t.date).sort()
-  const refDate = new Date(dates[dates.length - 1] ?? new Date().toISOString())
-  const statementMonth = refDate.getMonth() + 1
-  const statementYear = refDate.getFullYear()
-
   const seen = new Set<string>()
   const rows = transactions
-    .map(t => ({
-      date: t.date,
-      description: t.description.slice(0, 800),
-      amount: t.amount,
-      type: t.type,
-      category: t.category,
-      source: t.source,
-      source_file_name: sourceFileName,
-      card_holder: t.cardHolder,
-      statement_month: statementMonth,
-      statement_year: statementYear,
-    }))
+    .map(t => {
+      const txDate = new Date(t.date)
+      return {
+        date: t.date,
+        description: t.description.slice(0, 800),
+        amount: t.amount,
+        type: t.type,
+        category: t.category,
+        source: t.source,
+        source_file_name: sourceFileName,
+        card_holder: t.cardHolder,
+        statement_month: txDate.getMonth() + 1,
+        statement_year: txDate.getFullYear(),
+      }
+    })
     .filter(r => {
       const key = `${r.date}|${r.amount}|${r.description}|${r.source}`
       if (seen.has(key)) return false

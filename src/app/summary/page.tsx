@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { Fragment, useState, useEffect } from 'react'
 import type { MonthlySummaryRow } from '@/app/api/summary/route'
 import { fmt, MONTHS } from '@/lib/utils'
 
@@ -47,29 +47,54 @@ export default function SummaryPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {rows.map(r => {
+                {rows.map((r, i) => {
                   const total = r.spendSelf + r.spendSpouse
+                  const isLastOfYear = i === rows.length - 1 || rows[i + 1].year !== r.year
+                  const yearRows = rows.filter(x => x.year === r.year)
+                  const yearTotals = isLastOfYear
+                    ? yearRows.reduce(
+                        (acc, x) => ({
+                          spendSelf: acc.spendSelf + x.spendSelf,
+                          spendSpouse: acc.spendSpouse + x.spendSpouse,
+                          investSelf: acc.investSelf + x.investSelf,
+                          investSpouse: acc.investSpouse + x.investSpouse,
+                        }),
+                        { spendSelf: 0, spendSpouse: 0, investSelf: 0, investSpouse: 0 }
+                      )
+                    : null
                   return (
-                    <tr key={`${r.year}-${r.month}`} className="hover:bg-gray-50 transition-colors">
-                      <td className="px-4 py-2.5 text-gray-700 font-medium whitespace-nowrap">
-                        {MONTHS[r.month - 1]} {r.year}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-gray-900">
-                        {fmt(r.spendSelf)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-rose-700">
-                        {fmt(r.spendSpouse)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-gray-900">
-                        {fmt(total)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-teal-700">
-                        {fmt(r.investSelf)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-teal-600">
-                        {fmt(r.investSpouse)}
-                      </td>
-                    </tr>
+                    <Fragment key={`${r.year}-${r.month}`}>
+                      <tr className="hover:bg-gray-50 transition-colors">
+                        <td className="px-4 py-2.5 text-gray-700 font-medium whitespace-nowrap">
+                          {MONTHS[r.month - 1]} {r.year}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-gray-900">
+                          {fmt(r.spendSelf)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-rose-700">
+                          {fmt(r.spendSpouse)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-gray-900">
+                          {fmt(total)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-teal-700">
+                          {fmt(r.investSelf)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-teal-600">
+                          {fmt(r.investSpouse)}
+                        </td>
+                      </tr>
+                      {yearTotals && (
+                        <tr className="bg-gray-50/70 text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                          <td className="px-4 py-2">{r.year} Total</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-gray-700">{fmt(yearTotals.spendSelf)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-rose-600">{fmt(yearTotals.spendSpouse)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-gray-700">{fmt(yearTotals.spendSelf + yearTotals.spendSpouse)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-teal-600">{fmt(yearTotals.investSelf)}</td>
+                          <td className="px-4 py-2 text-right tabular-nums text-teal-500">{fmt(yearTotals.investSpouse)}</td>
+                        </tr>
+                      )}
+                    </Fragment>
                   )
                 })}
               </tbody>

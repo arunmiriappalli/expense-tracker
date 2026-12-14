@@ -4,6 +4,8 @@ import { getAccessToken, searchMessages, getMessage, downloadAttachment } from '
 import { extractTextFromPdf } from '@/lib/pdf'
 import { parseStatement } from '@/lib/parsers'
 import { upsertTransactions } from '@/lib/db/upsertTransactions'
+import { resolveUberRides } from '@/lib/uber'
+import { resolveShopOrders } from '@/lib/shopOrders'
 
 type SyncAccount = 'self' | 'spouse'
 
@@ -178,7 +180,7 @@ function passwordsForMessage(fromEmail: string, account?: SyncAccount): string[]
 async function syncAccount(
   account: SyncAccount,
   refreshToken: string,
-  results: { scanned: number; parsed: number; inserted: number; skipped: number; errors: string[] },
+  results: { scanned: number; parsed: number; inserted: number; skipped: number; uberMatched: number; shopMatched: number; errors: string[] },
 ) {
   const accessToken = await getAccessToken(refreshToken)
 
@@ -320,6 +322,25 @@ async function syncAccount(
     `.catch(err => console.error('[gmail] failed to record seen message IDs:', err))
   }
 
+  // Tag UPI payments to Uber drivers using ride receipts. 60 days covers the
+  // lag between a ride and the bank statement that contains its UPI debit.
+  try {
+    const uber = await resolveUberRides(accessToken, account, 60)
+    results.uberMatched += uber.matched
+    if (uber.scanned) console.log(`[gmail:${account}] uber: ${uber.scanned} receipts → ${uber.matched} UPI debits tagged`)
+  } catch (err: unknown) {
+    results.errors.push(`[${account}] Uber receipt matching failed: ${(err as Error).message}`)
+  }
+
+  // Name/categorize online shop orders using Shopify & Razorpay emails.
+  try {
+    const shop = await resolveShopOrders(accessToken, 60)
+    results.shopMatched += shop.changes.length
+    if (shop.changes.length) console.log(`[gmail:${account}] shop orders: ${shop.changes.length} transactions updated`)
+  } catch (err: unknown) {
+    results.errors.push(`[${account}] Shop order matching failed: ${(err as Error).message}`)
+  }
+
   await sql`
     INSERT INTO settings (key, value) VALUES (${'gmail_last_sync_at_' + account}, ${new Date().toISOString()})
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
@@ -342,7 +363,7 @@ export async function POST() {
     return NextResponse.json({ error: 'No Gmail accounts connected' }, { status: 401 })
   }
 
-  const results = { scanned: 0, parsed: 0, inserted: 0, skipped: 0, errors: [] as string[] }
+  const results = { scanned: 0, parsed: 0, inserted: 0, skipped: 0, uberMatched: 0, shopMatched: 0, errors: [] as string[] }
 
   if (selfToken) {
     try {

@@ -35,20 +35,20 @@ export async function POST(req: NextRequest) {
   const buffer = await file.arrayBuffer()
 
   let text: string
-  let usedPassword: string | null = null
+  let passwordProtected = false
   try {
     text = await extractTextFromPdf(buffer)
   } catch (err: unknown) {
     if ((err as { name?: string }).name !== 'PasswordException') {
       return NextResponse.json({ error: 'Failed to read PDF' }, { status: 422 })
     }
+    passwordProtected = true
     let unlocked = false
     text = ''
     for (const pw of allKnownPasswords()) {
       try {
         text = await extractTextFromPdf(buffer, pw, { logPasswordErrors: false })
         unlocked = true
-        usedPassword = pw
         break
       } catch {
         // try next
@@ -60,5 +60,6 @@ export async function POST(req: NextRequest) {
   }
 
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
-  return NextResponse.json({ usedPassword, totalLines: lines.length, lines: lines.slice(0, 120) })
+  // Never echo the password back — only whether one was needed.
+  return NextResponse.json({ passwordProtected, totalLines: lines.length, lines: lines.slice(0, 120) })
 }

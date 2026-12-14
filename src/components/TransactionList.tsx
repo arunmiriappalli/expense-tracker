@@ -1,6 +1,9 @@
 'use client'
 
 import React, { useState } from 'react'
+import { CATEGORIES } from '@/lib/categories'
+import { recurringKey, aliasKey } from '@/lib/recurringKey'
+import { AliasEditable } from '@/components/AliasEditable'
 
 interface Transaction {
   id: string
@@ -12,6 +15,7 @@ interface Transaction {
   source: string
   source_file_name: string
   card_holder: 'self' | 'spouse'
+  transaction_alias?: string | null
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -25,6 +29,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   'Health': 'bg-pink-100 text-pink-700',
   'Education': 'bg-violet-100 text-violet-700',
   'Entertainment': 'bg-indigo-100 text-indigo-700',
+  'Subscriptions': 'bg-cyan-100 text-cyan-700',
   'Investments': 'bg-teal-100 text-teal-700',
   'Transfer': 'bg-slate-100 text-slate-500',
   'Rewards': 'bg-emerald-100 text-emerald-700',
@@ -86,17 +91,105 @@ function CopyBadge({ fileName }: { fileName: string }) {
   )
 }
 
-export const TransactionList = React.memo(function TransactionList({ transactions }: { transactions: Transaction[] }) {
+function CategorySelect({ tx, onCategoryChange }: { tx: Transaction; onCategoryChange: (id: string, category: string) => void }) {
+  const [saving, setSaving] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'saved' | 'error'>('idle')
+
+  async function handleChange(e: React.ChangeEvent<HTMLSelectElement>) {
+    const category = e.target.value
+    setSaving(true)
+    setStatus('idle')
+    try {
+      const res = await fetch('/api/transactions', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: tx.id, category }),
+      })
+      setSaving(false)
+      if (res.ok) {
+        onCategoryChange(tx.id, category)
+        setStatus('saved')
+      } else {
+        setStatus('error')
+      }
+    } catch {
+      setSaving(false)
+      setStatus('error')
+    }
+    setTimeout(() => setStatus('idle'), 1500)
+  }
+
+  return (
+    <div className="flex items-center gap-1.5">
+      {status === 'saved' && <span className="text-[10px] text-green-600 font-medium">Saved</span>}
+      {status === 'error' && <span className="text-[10px] text-red-600 font-medium">Failed</span>}
+      <select
+        value={tx.category}
+        onChange={handleChange}
+        disabled={saving}
+        className={`text-xs pl-2 pr-1 py-0.5 rounded-full font-medium border-0 cursor-pointer disabled:opacity-50 ${CATEGORY_COLORS[tx.category] ?? 'bg-gray-100 text-gray-600'}`}
+      >
+        {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+      </select>
+    </div>
+  )
+}
+
+// Descriptions where the identical bank text can mean a different real-world
+// purchase every time, so an alias must be set per-transaction, not per-payee.
+const AMBIGUOUS_DESCRIPTION = /^I ?SHOP\b|^REWARD360\b/i
+
+export const TransactionList = React.memo(function TransactionList({
+  transactions,
+  onCategoryChange,
+  aliases = {},
+  onAliasChange,
+  onTransactionAliasChange,
+  selectedIds,
+  onToggleSelect,
+}: {
+  transactions: Transaction[]
+  onCategoryChange: (id: string, category: string) => void
+  aliases?: Record<string, string>
+  onAliasChange?: (recKey: string, cardHolder: string, alias: string | null) => void
+  onTransactionAliasChange?: (id: string, alias: string | null) => void
+  selectedIds?: Set<string>
+  onToggleSelect?: (id: string) => void
+}) {
   if (!transactions.length) {
     return <p className="text-center text-gray-400 py-8">No transactions found</p>
   }
 
+  const selectable = !!selectedIds && !!onToggleSelect
+
   return (
     <div className="divide-y divide-gray-50">
-      {transactions.map(tx => (
+      {transactions.map(tx => {
+        const recKey = recurringKey(tx.description)
+        const alias = tx.transaction_alias ?? aliases[aliasKey(recKey, tx.card_holder)] ?? null
+        const perTransaction = !!tx.transaction_alias || AMBIGUOUS_DESCRIPTION.test(tx.description)
+        return (
         <div key={tx.id} className="flex items-start gap-3 py-3 px-1">
+          {selectable && (
+            <input
+              type="checkbox"
+              checked={selectedIds!.has(tx.id)}
+              onChange={() => onToggleSelect!(tx.id)}
+              className="mt-1.5 rounded border-gray-300"
+            />
+          )}
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-gray-900 break-words">{tx.description}</p>
+            <AliasEditable
+              recurringKey={recKey}
+              cardHolder={tx.card_holder}
+              rawDescription={tx.description}
+              alias={alias}
+              target={perTransaction ? { mode: 'transaction', transactionId: tx.id } : { mode: 'payee' }}
+              onSaved={next => perTransaction
+                ? onTransactionAliasChange?.(tx.id, next)
+                : onAliasChange?.(recKey, tx.card_holder, next)
+              }
+            />
             <div className="flex items-center gap-2 mt-0.5">
               <span className="text-xs text-gray-400">{formatDate(tx.date)}</span>
               <span className="text-xs text-gray-300">·</span>
@@ -112,17 +205,14 @@ export const TransactionList = React.memo(function TransactionList({ transaction
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={`text-xs px-2 py-0.5 rounded-full font-medium ${CATEGORY_COLORS[tx.category] ?? 'bg-gray-100 text-gray-600'}`}
-            >
-              {tx.category}
-            </span>
+            <CategorySelect tx={tx} onCategoryChange={onCategoryChange} />
             <span className={`text-sm font-semibold tabular-nums ${tx.type === 'credit' ? 'text-green-600' : 'text-gray-900'}`}>
               {tx.type === 'credit' ? '+' : '-'}₹{fmt(tx.amount)}
             </span>
           </div>
         </div>
-      ))}
+        )
+      })}
     </div>
   )
 })

@@ -30,6 +30,10 @@ export async function extractTextFromPdf(
     const pdf = await getDocument({
       data: safeBuffer,
       verbosity: VerbosityLevel.ERRORS,
+      // Untrusted PDFs (Gmail attachments, uploads): we only need text, so don't
+      // load embedded fonts. pdfjs-dist >= 6.2.108 is required — older versions
+      // allow script execution from a malicious PDF.
+      disableFontFace: true,
       ...(normalizedPassword ? { password: normalizedPassword } : {}),
     }).promise
     const pages: string[] = []
@@ -41,7 +45,8 @@ export async function extractTextFromPdf(
     return pages.join('\n')
   } catch (error: unknown) {
     if (password && options.logPasswordErrors !== false) {
-      console.error(`Error loading PDF with password "${password.trim()}":`, error)
+      // Never log the password itself.
+      console.error('Error loading PDF with the supplied password:', (error as Error)?.name ?? error)
     }
     throw error
   }

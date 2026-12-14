@@ -1,5 +1,6 @@
 import { ParsedTransaction, StatementSource } from '@/types'
 import { categorize } from '@/lib/categorize'
+import { getPersonalConfig } from '@/lib/personalConfig'
 import { pa, toIsoDate } from './utils'
 
 // pdfjs puts each column cell on its own line. A transaction block looks like:
@@ -18,6 +19,8 @@ import { pa, toIsoDate } from './utils'
 // so the last (INR) figure is used.
 //
 // Card number lines (e.g. "5524XXXXXXXX1234") inside the table reset cardHolder; ignored outside.
+// Which cards are the spouse's add-on cards comes from spouseCardLast4 in the
+// local personal config (config/personal.local.json), not from this file.
 
 const DATE_RE = /^\d{2}\/\d{2}\/\d{4}$/
 const SERIAL_RE = /^\d{8,12}$/       // transaction reference number
@@ -38,6 +41,7 @@ export function parseIciciCC(text: string, source: StatementSource): ParsedTrans
 
   let inTable = false
   let sawDateHeader = false
+  const spouseCards = getPersonalConfig().spouseCardLast4 ?? []
   let cardHolder: 'self' | 'spouse' = 'self'
 
   let txDate = ''
@@ -83,7 +87,7 @@ export function parseIciciCC(text: string, source: StatementSource): ParsedTrans
     // Card number section separator — flush pending tx and switch card holder
     if (CARD_RE.test(line)) {
       flush()
-      cardHolder = line.endsWith('1234') ? 'spouse' : 'self'
+      cardHolder = spouseCards.some(last4 => line.endsWith(last4)) ? 'spouse' : 'self'
       continue
     }
 

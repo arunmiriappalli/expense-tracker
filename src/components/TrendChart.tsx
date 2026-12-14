@@ -32,7 +32,8 @@ export const TrendChart = React.memo(function TrendChart({ data, activeMonth, on
           dataKey="total"
           radius={[4, 4, 0, 0]}
           cursor={onBarClick ? 'pointer' : 'default'}
-          onClick={(data: { monthKey: string }) => onBarClick?.(data.monthKey)}
+          onClick={(item) => onBarClick?.((item.payload as { monthKey: string }).monthKey)}
+          background={{ fill: '#f3f4f6', radius: 4 }}
         >
           {chartData.map((d) => (
             <Cell
